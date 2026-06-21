@@ -300,25 +300,27 @@ class _FilePreviewBody extends StatelessWidget {
             child: const Text('Preview truncated because the file is large.'),
           ),
         Expanded(
-          child: preview.isMarkdown
-              ? SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: _MarkdownMessage(
-                    sessionId: sessionId,
-                    text: preview.content,
-                    onOpenFile: (reference) {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => _FilePreviewScreen(
-                            sessionId: sessionId,
-                            reference: reference,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                )
-              : _CodePreview(content: preview.content),
+          child: preview.isImage
+              ? _ImagePreview(preview: preview)
+              : preview.isMarkdown
+                  ? SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: _MarkdownMessage(
+                        sessionId: sessionId,
+                        text: preview.content,
+                        onOpenFile: (reference) {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => _FilePreviewScreen(
+                                sessionId: sessionId,
+                                reference: reference,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    )
+                  : _CodePreview(content: preview.content),
         ),
       ],
     );
@@ -343,6 +345,42 @@ class _CodePreview extends StatelessWidget {
             style: TextStyle(
               fontFamily: context.type.monoFamily,
               color: colorScheme.onSurface,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ImagePreview extends StatelessWidget {
+  const _ImagePreview({required this.preview});
+
+  final FilePreview preview;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bytes = preview.imageBytes;
+    if (bytes == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text('Couldn’t decode ${preview.name}.'),
+        ),
+      );
+    }
+    return ColoredBox(
+      color: theme.colorScheme.surfaceContainerHighest,
+      child: InteractiveViewer(
+        maxScale: 6,
+        child: Center(
+          child: Image.memory(
+            bytes,
+            fit: BoxFit.contain,
+            errorBuilder: (context, _, __) => Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text('Couldn’t render ${preview.name}.'),
             ),
           ),
         ),

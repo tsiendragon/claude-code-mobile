@@ -233,6 +233,52 @@ describe("SessionManager", () => {
     await expect(manager.readFile(session.sessionId, path.join(root, "outside.md"))).rejects.toThrow("PATH_NOT_ALLOWED");
   });
 
+  it("reads images as base64 and serves generated images from the OS temp dir", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ccm-sessions-"));
+    const cfg = config(root);
+    const workspaces = new WorkspaceService(cfg);
+    await workspaces.create("demo-app");
+    const ccc = {
+      runSession: async (name: string) => {
+        return { ok: true, stdout: "", stderr: "", data: { name } } as const;
+      }
+    } as unknown as CccClient;
+
+    const manager = new SessionManager(cfg, ccc, workspaces, new InMemoryEventStore(20));
+    const session = await manager.run({ name: "Demo", workspaceId: "demo-app" });
+    await mkdir(session.cwd, { recursive: true });
+
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+      "base64"
+    );
+
+    // Image inside the session cwd: returned as base64 with a mime type.
+    await writeFile(path.join(session.cwd, "in-cwd.png"), png);
+    await expect(manager.readFile(session.sessionId, "in-cwd.png")).resolves.toMatchObject({
+      name: "in-cwd.png",
+      encoding: "base64",
+      mime: "image/png",
+      truncated: false,
+      content: png.toString("base64")
+    });
+
+    // Generated image in the OS temp dir (e.g. media-tools' /tmp/*.png): allowed.
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "ccm-generated-"));
+    const generated = path.join(tempDir, "gemini-image.png");
+    await writeFile(generated, png);
+    await expect(manager.readFile(session.sessionId, generated)).resolves.toMatchObject({
+      encoding: "base64",
+      mime: "image/png",
+      content: png.toString("base64")
+    });
+
+    // A non-image file in the temp dir stays blocked — the allowance is image-only.
+    const outsideText = path.join(tempDir, "notes.md");
+    await writeFile(outsideText, "# secret", "utf8");
+    await expect(manager.readFile(session.sessionId, outsideText)).rejects.toThrow("PATH_NOT_ALLOWED");
+  });
+
   it("lists previewable markdown and code files in the session cwd", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ccm-sessions-"));
     const cfg = config(root);

@@ -1,5 +1,6 @@
 import { randomBytes, createHash } from "node:crypto";
-import { mkdir, open, opendir, readdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, opendir, readdir, readFile as readFileBytes, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import type { BridgeConfig } from "../config.js";
@@ -174,6 +175,21 @@ export class SessionManager {
     const info = await stat(realPath);
     if (!info.isFile()) throw new Error("FILE_NOT_FOUND: path is not a file");
 
+    if (isImagePath(realPath)) {
+      if (info.size > MAX_IMAGE_READ_BYTES) {
+        throw new Error("FILE_TOO_LARGE: image exceeds inline read limit");
+      }
+      const buffer = await readFileBytes(realPath);
+      const ext = path.extname(realPath).toLowerCase();
+      return {
+        ...fileMetadata(realPath, session.cwd, info.size),
+        truncated: false,
+        encoding: "base64",
+        mime: IMAGE_MIME_BY_EXT[ext] ?? "application/octet-stream",
+        content: buffer.toString("base64")
+      };
+    }
+
     const maxBytes = Math.max(1, this.config.maxEventBytes);
     const byteLength = Math.min(info.size, maxBytes);
     const buffer = Buffer.alloc(byteLength);
@@ -187,6 +203,7 @@ export class SessionManager {
     return {
       ...fileMetadata(realPath, session.cwd, info.size),
       truncated: info.size > byteLength,
+      encoding: "utf8",
       content: buffer.toString("utf8")
     };
   }
@@ -633,7 +650,13 @@ export class SessionManager {
       throw new Error("FILE_NOT_FOUND: file does not exist");
     }
     if (!isPathInside(realPath, session.cwd)) {
-      throw new Error("PATH_NOT_ALLOWED: file is outside session cwd");
+      // Generated images frequently land in the OS temp dir (media-tools writes
+      // /tmp/gemini-image-*.png by default). Allow reading image files from there
+      // so the app can render them inline; everything else stays inside the cwd.
+      const tempRoot = await realpath(os.tmpdir()).catch(() => os.tmpdir());
+      if (!(isImagePath(realPath) && isPathInside(realPath, tempRoot))) {
+        throw new Error("PATH_NOT_ALLOWED: file is outside session cwd");
+      }
     }
     return realPath;
   }
@@ -678,6 +701,22 @@ function toSummary(session: SessionRecord): SessionSummary {
     needs_attention: session.state === "approval" || session.state === "choosing",
     updated_at: session.updatedAt,
   };
+}
+
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".bmp": "image/bmp"
+};
+
+// Cap inline image reads so a stray large file can't blow up a WebSocket frame.
+const MAX_IMAGE_READ_BYTES = 12 * 1024 * 1024;
+
+function isImagePath(filePath: string): boolean {
+  return Object.prototype.hasOwnProperty.call(IMAGE_MIME_BY_EXT, path.extname(filePath).toLowerCase());
 }
 
 function fileMetadata(filePath: string, cwd: string, bytes: number) {

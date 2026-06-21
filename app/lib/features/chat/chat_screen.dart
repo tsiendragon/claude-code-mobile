@@ -2310,7 +2310,7 @@ class _MarkdownMessageState extends State<_MarkdownMessage> {
       future: _resolvedFileReferences,
       builder: (context, snapshot) {
         final fileReferences = snapshot.data ?? const <FileReference>[];
-        return MarkdownBody(
+        final markdown = MarkdownBody(
           data: _withInlineLinks(
             _neutralizeSetextHeadings(widget.text),
             fileReferences,
@@ -2355,6 +2355,141 @@ class _MarkdownMessageState extends State<_MarkdownMessage> {
             ),
           ),
         );
+
+        final sessionId = widget.sessionId;
+        final imageReferences = sessionId == null
+            ? const <FileReference>[]
+            : fileReferences.where((ref) => ref.isImage).toList();
+        if (imageReferences.isEmpty) return markdown;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            markdown,
+            for (final reference in imageReferences)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: _InlineImage(
+                  sessionId: sessionId!,
+                  reference: reference,
+                  onTap: widget.onOpenFile == null
+                      ? null
+                      : () => widget.onOpenFile!(reference),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Renders an image file reference inline in a chat bubble by fetching its
+/// bytes through `file.read` (which returns base64 for images) and decoding
+/// them client-side. Tapping opens the full file preview.
+class _InlineImage extends StatefulWidget {
+  const _InlineImage({
+    required this.sessionId,
+    required this.reference,
+    this.onTap,
+  });
+
+  final String sessionId;
+  final FileReference reference;
+  final VoidCallback? onTap;
+
+  @override
+  State<_InlineImage> createState() => _InlineImageState();
+}
+
+class _InlineImageState extends State<_InlineImage> {
+  late Future<FilePreview> _preview;
+
+  @override
+  void initState() {
+    super.initState();
+    _preview = _load();
+  }
+
+  @override
+  void didUpdateWidget(_InlineImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reference.path != widget.reference.path ||
+        oldWidget.sessionId != widget.sessionId) {
+      _preview = _load();
+    }
+  }
+
+  Future<FilePreview> _load() => context.read<BridgeClient>().readFile(
+        sessionId: widget.sessionId,
+        path: widget.reference.path,
+      );
+
+  Widget _frame(ThemeData theme, Widget child) => Container(
+        constraints: const BoxConstraints(minHeight: 64),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        alignment: Alignment.center,
+        child: child,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return FutureBuilder<FilePreview>(
+      future: _preview,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return _frame(
+            theme,
+            const Padding(
+              padding: EdgeInsets.all(20),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          );
+        }
+        final bytes = snapshot.data?.imageBytes;
+        if (bytes == null) {
+          return _frame(
+            theme,
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                'Couldn’t load ${widget.reference.name}',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          );
+        }
+        final image = ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 360),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              alignment: Alignment.centerLeft,
+              errorBuilder: (context, _, __) => _frame(
+                theme,
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(
+                    'Couldn’t render ${widget.reference.name}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        if (widget.onTap == null) return image;
+        return GestureDetector(onTap: widget.onTap, child: image);
       },
     );
   }

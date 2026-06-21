@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 enum BridgeConnectionState {
   disconnected,
   connecting,
@@ -329,6 +332,8 @@ class FilePreview {
     required this.bytes,
     required this.truncated,
     required this.language,
+    this.encoding = 'utf8',
+    this.mime,
   });
 
   final String path;
@@ -339,10 +344,29 @@ class FilePreview {
   final bool truncated;
   final String language;
 
+  /// How [content] is encoded: 'utf8' for text, 'base64' for binary (images).
+  final String encoding;
+  final String? mime;
+
   bool get isMarkdown =>
       language == 'markdown' ||
       name.toLowerCase().endsWith('.md') ||
       name.toLowerCase().endsWith('.markdown');
+
+  bool get isImage =>
+      encoding == 'base64' ||
+      language == 'image' ||
+      (mime?.startsWith('image/') ?? false);
+
+  /// Decoded image bytes when [isImage]; null if [content] is not base64.
+  Uint8List? get imageBytes {
+    if (encoding != 'base64') return null;
+    try {
+      return base64Decode(content);
+    } catch (_) {
+      return null;
+    }
+  }
 
   factory FilePreview.fromJson(Map<String, Object?> json) {
     return FilePreview(
@@ -356,6 +380,8 @@ class FilePreview {
       bytes: json['bytes'] as int? ?? 0,
       truncated: json['truncated'] as bool? ?? false,
       language: json['language'] as String? ?? 'text',
+      encoding: json['encoding'] as String? ?? 'utf8',
+      mime: json['mime'] as String?,
     );
   }
 }
@@ -379,6 +405,8 @@ class FileReference {
       language == 'markdown' ||
       name.toLowerCase().endsWith('.md') ||
       name.toLowerCase().endsWith('.markdown');
+
+  bool get isImage => language == 'image';
 
   factory FileReference.fromJson(Map<String, Object?> json) {
     final path = json['path'] as String? ?? '';
@@ -759,7 +787,7 @@ bool _isUrlPathMatch(String text, int matchStart) {
 }
 
 final RegExp _filePathPattern = RegExp(
-  r"""((?:~|/|\.{1,2}/)?[^\s`"'(<>\[\]{}，。；;:,：]+?\.(?:markdown|bash|cjs|cpp|css|csv|dart|env|go|gradle|hpp|html|ini|java|json|jsx|lock|lua|mjs|php|py|rb|rs|scss|sh|sql|swift|toml|tsx|txt|xml|yaml|yml|zsh|cc|cs|js|kt|md|ts|c|h|m|r))""",
+  r"""((?:~|/|\.{1,2}/)?[^\s`"'(<>\[\]{}，。；;:,：]+?\.(?:markdown|bash|cjs|cpp|css|csv|dart|env|go|gradle|hpp|html|ini|java|jpeg|json|jsx|lock|lua|mjs|php|py|rb|rs|scss|sh|sql|swift|toml|tsx|txt|webp|xml|yaml|yml|zsh|bmp|cc|cs|gif|jpg|js|kt|md|png|ts|c|h|m|r))""",
   caseSensitive: false,
 );
 
@@ -791,6 +819,7 @@ String _languageForPath(String path) {
   final ext = dot >= 0 ? name.substring(dot + 1) : '';
   const languages = <String, String>{
     'bash': 'shell',
+    'bmp': 'image',
     'c': 'c',
     'cc': 'cpp',
     'cjs': 'javascript',
@@ -801,12 +830,15 @@ String _languageForPath(String path) {
     'dart': 'dart',
     'env': 'dotenv',
     'go': 'go',
+    'gif': 'image',
     'gradle': 'gradle',
     'h': 'c',
     'hpp': 'cpp',
     'html': 'html',
     'ini': 'ini',
     'java': 'java',
+    'jpeg': 'image',
+    'jpg': 'image',
     'js': 'javascript',
     'json': 'json',
     'jsx': 'jsx',
@@ -818,6 +850,7 @@ String _languageForPath(String path) {
     'md': 'markdown',
     'mjs': 'javascript',
     'php': 'php',
+    'png': 'image',
     'py': 'python',
     'r': 'r',
     'rb': 'ruby',
@@ -830,6 +863,7 @@ String _languageForPath(String path) {
     'ts': 'typescript',
     'tsx': 'tsx',
     'txt': 'text',
+    'webp': 'image',
     'xml': 'xml',
     'yaml': 'yaml',
     'yml': 'yaml',
